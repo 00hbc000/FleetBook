@@ -89,7 +89,7 @@ spec:
               memory: 512Mi
           livenessProbe:
             httpGet:
-              path: /healthy
+              path: /ready
               port: 3100
             initialDelaySeconds: 30
             periodSeconds: 30
