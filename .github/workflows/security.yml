@@ -107,7 +107,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Construire l'image après tous les contrôles
-        run: docker build --target runner --tag "${APP_IMAGE,,}" .
+        run: docker build --pull --target runner --tag "${APP_IMAGE,,}" .
       - name: Installer Trivy avec vérification SHA-256
         run: |
           cd "$RUNNER_TEMP"
@@ -133,3 +133,76 @@ jobs:
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "${APP_IMAGE,,}"
           docker logout ghcr.io
+
+  dast:
+    name: DAST - OWASP ZAP
+    runs-on: ubuntu-latest
+    needs: [build_test]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construire l'image application
+        run: docker build --target runner -t fleetbook-app:ci .
+      - name: Démarrer PostgreSQL
+        run: |
+          docker run -d --name postgres --network host \
+            -e POSTGRES_USER=fleetbook \
+            -e POSTGRES_PASSWORD=dastpass \
+            -e POSTGRES_DB=fleetbook_next \
+            postgres:16-alpine
+      - name: Attendre que PostgreSQL soit prêt
+        run: |
+          for i in $(seq 1 30); do
+            if docker exec postgres pg_isready -U fleetbook; then exit 0; fi
+            sleep 2
+          done
+          echo "::error::PostgreSQL non disponible"
+          docker logs postgres
+          exit 1
+      - name: Migrer la base (Drizzle)
+        run: |
+          docker build --target tooling -t fleetbook-tooling:ci .
+          docker run --rm --network host \
+            -e DATABASE_URL="postgresql://fleetbook:dastpass@127.0.0.1:5432/fleetbook_next" \
+            fleetbook-tooling:ci
+      - name: Injecter les données de test
+        run: docker exec -i postgres psql -U fleetbook -d fleetbook_next < scripts/seed.sql
+      - name: Démarrer l'application
+        run: |
+          docker run -d --name app --network host \
+            -e DATABASE_URL="postgresql://fleetbook:dastpass@127.0.0.1:5432/fleetbook_next" \
+            -e JWT_SECRET="ci-dast-jwt-secret-32-characters!!" \
+            -e NODE_ENV=production \
+            fleetbook-app:ci
+      - name: Attendre que l'application réponde
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:3000/api/health; then exit 0; fi
+            sleep 2
+          done
+          echo "::error::Application non disponible"
+          docker logs app
+          exit 1
+      - name: Scan DAST (ZAP baseline)
+        run: |
+          mkdir -p reports
+          set +e
+          docker run --rm --network host \
+            -v "$PWD/reports:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py -t http://127.0.0.1:3000 -J zap-report.json
+          zap_exit=$?
+          set -e
+          echo "Code de sortie ZAP : $zap_exit"
+          # 0 = aucune alerte, 1 = FAIL (bloquant), 2 = WARN (accepté et documenté)
+          if [ "$zap_exit" -eq 1 ]; then
+            echo "::error::ZAP a détecté des alertes FAIL — pipeline bloquée"
+            exit 1
+          fi
+          echo "Scan DAST terminé : aucune alerte FAIL (WARN acceptées)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: zap-dast
+          path: reports/zap-report.json
+          if-no-files-found: ignore
+          retention-days: 7

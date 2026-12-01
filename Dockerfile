@@ -20,6 +20,9 @@ RUN DATABASE_URL=postgresql://fake:fake@127.0.0.1:5432/fake \
 FROM node:22-alpine AS runner
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
 WORKDIR /app
+# npm n'est pas nécessaire en production (l'app lance node server.js).
+# Sa suppression élimine cross-spawn (CVE GHSA-ghv9-86vm-4v8m) et réduit la surface d'attaque.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 COPY --from=builder --chown=node:node /app/public ./public
 COPY --from=builder --chown=node:node /app/.next/standalone ./
 COPY --from=builder --chown=node:node /app/.next/static ./.next/static
