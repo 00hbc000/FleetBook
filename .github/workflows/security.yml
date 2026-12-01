@@ -3,7 +3,7 @@ name: FleetBook - controles de securite
 
 on:
   push:
-    branches: [main, vulnerable, secure]
+    branches: [main, vulnerable, secure, demo-live]
   workflow_dispatch:
 
 permissions:
