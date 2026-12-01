@@ -107,7 +107,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Construire l'image après tous les contrôles
-        run: docker build --target runner --tag "${APP_IMAGE,,}" .
+        run: docker build --pull --target runner --tag "${APP_IMAGE,,}" .
       - name: Installer Trivy avec vérification SHA-256
         run: |
           cd "$RUNNER_TEMP"
